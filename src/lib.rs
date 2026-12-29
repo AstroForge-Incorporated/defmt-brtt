@@ -1,5 +1,6 @@
 #![no_std]
 
+mod batch;
 mod consts;
 
 #[cfg(feature = "bbq")]
@@ -41,12 +42,22 @@ struct Logger;
 static TAKEN: AtomicBool = AtomicBool::new(false);
 static mut CS_RESTORE: critical_section::RestoreState = critical_section::RestoreState::invalid();
 static mut ENCODER: defmt::Encoder = defmt::Encoder::new();
+/// Collects each frame's encoded bytes for `combined_write`.
+static BATCH: batch::BatchCell = batch::BatchCell::new();
 
 fn combined_write(_data: &[u8]) {
     #[cfg(feature = "rtt")]
     rtt::do_write(_data);
     #[cfg(feature = "bbq")]
     bbq::do_write(_data);
+}
+
+/// Encoder output sink.
+///
+/// # Safety
+/// Only call while holding the logger's critical section.
+unsafe fn frame_write(data: &[u8]) {
+    BATCH.get().push(data, combined_write);
 }
 
 unsafe impl defmt::Logger for Logger {
@@ -87,10 +98,13 @@ unsafe impl defmt::Logger for Logger {
         unsafe { CS_RESTORE = restore };
 
         // safety: accessing the `static mut` is OK because we have acquired a critical section.
-        unsafe { ENCODER.start_frame(combined_write) }
+        unsafe { ENCODER.start_frame(|b| frame_write(b)) }
     }
 
     unsafe fn flush() {
+        // safety: accessing the `BATCH` is OK because we have acquired a critical section.
+        BATCH.get().flush(combined_write);
+
         #[cfg(feature = "rtt")]
         // safety: accessing the `&'static _` is OK because we have acquired a critical section.
         handle().flush();
@@ -98,7 +112,9 @@ unsafe impl defmt::Logger for Logger {
 
     unsafe fn release() {
         // safety: accessing the `static mut` is OK because we have acquired a critical section.
-        ENCODER.end_frame(combined_write);
+        ENCODER.end_frame(|b| frame_write(b));
+        // safety: accessing the `BATCH` is OK because we have acquired a critical section.
+        BATCH.get().flush(combined_write);
 
         #[cfg(feature = "bbq")]
         bbq::commit_w_grant();
@@ -125,6 +141,6 @@ unsafe impl defmt::Logger for Logger {
         }
 
         // safety: accessing the `static mut` is OK because we have acquired a critical section.
-        ENCODER.write(bytes, combined_write);
+        ENCODER.write(bytes, |b| frame_write(b));
     }
 }
