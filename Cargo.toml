@@ -17,6 +17,7 @@ features = ["async-await"]
 [dependencies]
 defmt = "0.3"
 critical-section = "1.1"
+heapless = "0.8"
 bbqueue = { version = "0.5.1", features = ["defmt_0_3"], optional = true }
 
 [features]
