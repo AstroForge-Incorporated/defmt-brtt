@@ -11,6 +11,7 @@ Even if that is not a use-case you're interested in, you can also `defmt-brtt`  
 * `rtt`: activate the RTT transport (works exactly like [`defmt-rtt`](https://docs.rs/defmt-rtt/0.4.0/defmt_rtt/), except for [Buffer Size](#buffer-size)).
 * `bbq`: activate the BBQueue transport (works exactly like [`defmt-bbq`](https://docs.rs/defmt-bbq/0.1.0/defmt_bbq/), except for [Buffer Size](#buffer-size)).
 * `async-await`: add a function to `defmt_brtt::DefmtConsumer` that enables async-waiting for log data.
+* `disable-blocking-mode`: never block when the RTT buffer is full, even if the host has put the channel in blocking mode; data the host has not read yet may be overwritten. The mode check is then resolved at compile time instead of on every write (same as `defmt-rtt`'s feature of the same name).
 
 You must activate at least one of `rtt` and `bbq`.
 

@@ -37,3 +37,5 @@ default = [
 bbq = [ "dep:bbqueue" ]
 async-await = [ ]
 rtt = [ ]
+# Never block on a full RTT buffer, even with a host attached; unread data may be overwritten.
+disable-blocking-mode = [ ]
