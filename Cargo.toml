@@ -1,6 +1,6 @@
 [package]
 name = "defmt-brtt"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 authors = ["Johannes Cornelis Draajier <jcdra1@gmail.com", "Emil Fresk <emil.fresk@gmail.com>"]
 license = "MIT OR Apache-2.0"
@@ -17,6 +17,7 @@ features = ["async-await"]
 [dependencies]
 defmt = "0.3"
 critical-section = "1.1"
+heapless = "0.8"
 bbqueue = { version = "0.5.1", features = ["defmt_0_3"], optional = true }
 
 [features]

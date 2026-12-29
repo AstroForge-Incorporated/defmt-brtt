@@ -18,7 +18,10 @@ use rtt::handle;
 #[cfg(feature = "async-await")]
 mod csec_waker;
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::{
+    cell::UnsafeCell,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 #[cfg(not(any(feature = "rtt", feature = "bbq")))]
 compile_error!("You must select at least one of the `rtt` or `bbq` features (or both).");
@@ -41,12 +44,51 @@ struct Logger;
 static TAKEN: AtomicBool = AtomicBool::new(false);
 static mut CS_RESTORE: critical_section::RestoreState = critical_section::RestoreState::invalid();
 static mut ENCODER: defmt::Encoder = defmt::Encoder::new();
+/// Encoded bytes collected before they are handed to `combined_write`.
+const FRAME_BUFFER_LEN: usize = 64;
+
+/// Collects encoded bytes so the sinks run once per chunk; the encoder emits its output a byte at
+/// a time.
+static FRAME_BUFFER: FrameBuffer = FrameBuffer(UnsafeCell::new(heapless::Vec::new()));
+
+struct FrameBuffer(UnsafeCell<heapless::Vec<u8, FRAME_BUFFER_LEN>>);
+
+// safety: only accessed while holding the logger's critical section.
+unsafe impl Sync for FrameBuffer {}
 
 fn combined_write(_data: &[u8]) {
     #[cfg(feature = "rtt")]
     rtt::do_write(_data);
     #[cfg(feature = "bbq")]
     bbq::do_write(_data);
+}
+
+/// Encoder output sink.
+///
+/// # Safety
+/// Only call while holding the logger's critical section.
+unsafe fn frame_write(data: &[u8]) {
+    let buffer = &mut *FRAME_BUFFER.0.get();
+    for &byte in data {
+        if buffer.is_full() {
+            combined_write(buffer);
+            buffer.clear();
+        }
+        // Cannot fail: the buffer was emptied above if it was full.
+        let _ = buffer.push(byte);
+    }
+}
+
+/// Hands any buffered bytes to `combined_write`.
+///
+/// # Safety
+/// Only call while holding the logger's critical section.
+unsafe fn flush_frame() {
+    let buffer = &mut *FRAME_BUFFER.0.get();
+    if !buffer.is_empty() {
+        combined_write(buffer);
+        buffer.clear();
+    }
 }
 
 unsafe impl defmt::Logger for Logger {
@@ -87,10 +129,13 @@ unsafe impl defmt::Logger for Logger {
         unsafe { CS_RESTORE = restore };
 
         // safety: accessing the `static mut` is OK because we have acquired a critical section.
-        unsafe { ENCODER.start_frame(combined_write) }
+        unsafe { ENCODER.start_frame(|b| frame_write(b)) }
     }
 
     unsafe fn flush() {
+        // safety: accessing the frame buffer is OK because we have acquired a critical section.
+        flush_frame();
+
         #[cfg(feature = "rtt")]
         // safety: accessing the `&'static _` is OK because we have acquired a critical section.
         handle().flush();
@@ -98,7 +143,9 @@ unsafe impl defmt::Logger for Logger {
 
     unsafe fn release() {
         // safety: accessing the `static mut` is OK because we have acquired a critical section.
-        ENCODER.end_frame(combined_write);
+        ENCODER.end_frame(|b| frame_write(b));
+        // safety: accessing the frame buffer is OK because we have acquired a critical section.
+        flush_frame();
 
         #[cfg(feature = "bbq")]
         bbq::commit_w_grant();
@@ -125,6 +172,6 @@ unsafe impl defmt::Logger for Logger {
         }
 
         // safety: accessing the `static mut` is OK because we have acquired a critical section.
-        ENCODER.write(bytes, combined_write);
+        ENCODER.write(bytes, |b| frame_write(b));
     }
 }
