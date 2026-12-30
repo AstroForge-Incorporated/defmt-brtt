@@ -12,6 +12,7 @@ Even if that is not a use-case you're interested in, you can also `defmt-brtt`  
 * `bbq`: activate the BBQueue transport (works exactly like [`defmt-bbq`](https://docs.rs/defmt-bbq/0.1.0/defmt_bbq/), except for [Buffer Size](#buffer-size)).
 * `async-await`: add a function to `defmt_brtt::DefmtConsumer` that enables async-waiting for log data.
 * `disable-blocking-mode`: never block when the RTT buffer is full, even if the host has put the channel in blocking mode; data the host has not read yet may be overwritten. The mode check is then resolved at compile time instead of on every write (same as `defmt-rtt`'s feature of the same name).
+* `drop-on-contention`: never mask interrupts while logging. Ownership of the logger is claimed with an atomic compare-and-swap keyed on the active exception number (IPSR); a frame started while another execution context owns the logger is dropped whole, and `defmt_brtt::dropped_frames()` counts them. Cortex-M only, and all thread-mode code must be one execution context (e.g. one thread-mode executor plus interrupt executors), not an RTOS that switches threads mid-frame.
 
 You must activate at least one of `rtt` and `bbq`.
 

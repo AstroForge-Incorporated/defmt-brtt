@@ -12,16 +12,20 @@ pub use bbq::{DefmtConsumer, Error as BBQError, GrantR, SplitGrantR};
 
 #[cfg(feature = "rtt")]
 mod rtt;
-#[cfg(feature = "rtt")]
+#[cfg(all(feature = "rtt", not(feature = "drop-on-contention")))]
 use rtt::handle;
 
 #[cfg(feature = "async-await")]
 mod csec_waker;
 
-use core::{
-    cell::UnsafeCell,
-    sync::atomic::{AtomicBool, Ordering},
-};
+#[cfg(feature = "drop-on-contention")]
+mod drop_on_contention;
+#[cfg(feature = "drop-on-contention")]
+pub use drop_on_contention::dropped_frames;
+
+use core::cell::UnsafeCell;
+#[cfg(not(feature = "drop-on-contention"))]
+use core::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(not(any(feature = "rtt", feature = "bbq")))]
 compile_error!("You must select at least one of the `rtt` or `bbq` features (or both).");
@@ -37,11 +41,14 @@ macro_rules! init {
     };
 }
 
+#[cfg(not(feature = "drop-on-contention"))]
 #[defmt::global_logger]
 struct Logger;
 
 /// Global logger lock.
+#[cfg(not(feature = "drop-on-contention"))]
 static TAKEN: AtomicBool = AtomicBool::new(false);
+#[cfg(not(feature = "drop-on-contention"))]
 static mut CS_RESTORE: critical_section::RestoreState = critical_section::RestoreState::invalid();
 static mut ENCODER: defmt::Encoder = defmt::Encoder::new();
 /// Encoded bytes collected before they are handed to `combined_write`.
@@ -53,7 +60,7 @@ static FRAME_BUFFER: FrameBuffer = FrameBuffer(UnsafeCell::new(heapless::Vec::ne
 
 struct FrameBuffer(UnsafeCell<heapless::Vec<u8, FRAME_BUFFER_LEN>>);
 
-// safety: only accessed while holding the logger's critical section.
+// safety: only accessed by the context that owns the logger.
 unsafe impl Sync for FrameBuffer {}
 
 fn combined_write(_data: &[u8]) {
@@ -66,7 +73,7 @@ fn combined_write(_data: &[u8]) {
 /// Encoder output sink.
 ///
 /// # Safety
-/// Only call while holding the logger's critical section.
+/// Only call from the context that owns the logger.
 unsafe fn frame_write(data: &[u8]) {
     let buffer = &mut *FRAME_BUFFER.0.get();
     for &byte in data {
@@ -82,7 +89,7 @@ unsafe fn frame_write(data: &[u8]) {
 /// Hands any buffered bytes to `combined_write`.
 ///
 /// # Safety
-/// Only call while holding the logger's critical section.
+/// Only call from the context that owns the logger.
 unsafe fn flush_frame() {
     let buffer = &mut *FRAME_BUFFER.0.get();
     if !buffer.is_empty() {
@@ -91,6 +98,7 @@ unsafe fn flush_frame() {
     }
 }
 
+#[cfg(not(feature = "drop-on-contention"))]
 unsafe impl defmt::Logger for Logger {
     fn acquire() {
         // safety: Must be paired with corresponding call to release(), see below
