@@ -40,3 +40,7 @@ async-await = [ ]
 rtt = [ ]
 # Never block on a full RTT buffer, even with a host attached; unread data may be overwritten.
 disable-blocking-mode = [ ]
+# Never mask interrupts while logging. A frame started while another execution context owns the
+# logger is dropped. Bare-metal Cortex-M only: ownership is keyed on IPSR, so all thread-mode code
+# must be a single execution context.
+drop-on-contention = [ ]
